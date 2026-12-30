@@ -7,6 +7,7 @@
 #include "warehouse_rules.hpp"
 #include "reference_stamina_model.hpp"
 #include "recommended_weights.hpp"
+#include "terminal_attributes.hpp"
 #include "workspace_store.hpp"
 #include "avatar_images.hpp"
 
@@ -205,6 +206,33 @@ void ValidateReservations(const Context& c, const Json& request) {
     if (action.empty() || action == "equip_one_key") VisitPlanEquipment(request, check);
     else if (action == "equip_module" || action == "equip_core" || action == "replace_core" ||
         action == "move_module_to_character" || action == "move_core_to_character") check(request.at("equipment"));
+}
+
+// Injects the reference terminal shape bonus into optimization scoring when
+// the caller has not configured an extra_shape preference. The caller's own
+// extra_shape always wins; roles without a reference rule are left untouched.
+// The generator guarantees every buff property has a scoring unit.
+void ApplyTerminalShapeBonusPreference(Context& c, Json& request) {
+    if (!request.is_object() || request.contains("extra_shape")) return;
+    const auto reference_model = TerminalAttributeReference();
+    const auto& units = reference_model.at("scoring_units");
+    auto inject = [&](Json& target, const std::string& role_id) {
+        Json bonus;
+        if (role_id.empty() || !TerminalShapeBonusFor(role_id, bonus)) return;
+        Json extra = {{"area", bonus.at("grid_count")}, {"buffs", Json::object()}, {"gold_base_values", Json::object()}};
+        for (const auto& [id, value] : bonus.at("buffs").items()) {
+            extra["buffs"][id] = value;
+            extra["gold_base_values"][id] = units.at(id);
+        }
+        target["extra_shape"] = std::move(extra);
+    };
+    if (request.contains("groups") && request.at("groups").is_array()) {
+        for (auto& group : request.at("groups"))
+            if (group.is_array()) for (auto& role : group)
+                if (role.is_object()) inject(role, RoleForRequest(c, role));
+        return;
+    }
+    inject(request, RoleForRequest(c, request));
 }
 
 Json WarehouseInputsLocked(const Context& c) {
@@ -531,6 +559,8 @@ Json ComputeOptimization(const OptimizationInput& input) {
         result["attributes_metadata"] = input.request.value("attributes_metadata", Json::array());
         result["equipment_projection"] = "maximum_level";
         result["source_kind"] = "live_data_table";
+        if (input.request.contains("terminal_shape_bonus_source"))
+            result["terminal_shape_bonus_source"] = input.request.at("terminal_shape_bonus_source");
         result["character_level"] = input.request.at("character_level");
     }
     else if (input.kind == "experience") result = CalculateExperienceMaterials(input.request, cancelled);
@@ -937,7 +967,10 @@ Json Api(Context& c, std::string_view method, std::string_view path, std::string
             return {{"message", AlgorithmMessage(c, AlgorithmFailure::stale_snapshot)}};
         }
         if (historical && path != "/api/blueprints") UseHistoricalRole(c, input, inventory);
-        if (path != "/api/blueprints") AddReservations(c, input);
+        if (path != "/api/blueprints") {
+            AddReservations(c, input);
+            ApplyTerminalShapeBonusPreference(c, input);
+        }
         auto job = std::make_shared<Optimization>();
         job->id = c.account_generation + '-' + std::to_string(++c.next_optimization);
         job->source_snapshot_id = source_id; job->historical = historical != nullptr;

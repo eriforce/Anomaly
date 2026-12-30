@@ -2297,6 +2297,7 @@ if(ANOMALY_BUILD_BUILTIN_PLUGINS)
             plugins/EquipmentManager/progression_math.cpp
             plugins/EquipmentManager/warehouse_rules.cpp
             plugins/EquipmentManager/reference_stamina_model.cpp
+            plugins/EquipmentManager/terminal_attributes.cpp
             plugins/EquipmentManager/recommended_weights.cpp
         MANIFEST plugins/EquipmentManager/manifest.json
         PACKAGE_NAME EquipmentManager
