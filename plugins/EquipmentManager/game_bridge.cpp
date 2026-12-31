@@ -2,6 +2,7 @@
 #include "catalog_data.hpp"
 #include "model_data.hpp"
 #include "progression_data.hpp"
+#include "terminal_attributes.hpp"
 #include "avatar_export.hpp"
 
 #include <Windows.h>
@@ -1875,6 +1876,36 @@ struct GameBridge::Impl {
         result["attributes_metadata"] = std::move(descriptions);
         result["attributes_metadata_source"] = ObjectName(attribute_table);
         result["attributes_metadata_scope"] = "loaded_attribute_table";
+        // The terminal "cartridge" shape bonus is asserted by the live slot rule
+        // above. When live verification cannot assert it, the attributed
+        // reference extraction supplies the same rule with explicit provenance.
+        // A complete live slot rule — including a verified "no slot rule"
+        // character — is never overridden by the reference.
+        if (!result.contains("extra_shape")) {
+            Json reference;
+            const auto character_id = result.value("character_id", std::string{});
+            if (!character_id.empty() && TerminalShapeBonusFor(character_id, reference)) {
+                Json* slot_rule = nullptr;
+                for (auto& source : result.at("sources"))
+                    if (source.value("id", std::string{}) == "slot_rule") { slot_rule = &source; break; }
+                if (slot_rule != nullptr && !slot_rule->value("complete", false)) {
+                    (*slot_rule)["complete"] = true;
+                    slot_rule->erase("reason_code");
+                    (*slot_rule)["provenance"].push_back({{"dataset", "reference_terminal_shape_bonus"},
+                        {"row", reference.at("logical_key")}});
+                    (*slot_rule)["shape_bonus_reference"] = {{"reference_id", reference.at("reference_id")},
+                        {"dataset_id", reference.at("dataset_id")}, {"source_path", reference.at("source_path")}};
+                    result["extra_shape"] = {{"area", reference.at("grid_count")}, {"buffs", reference.at("buffs")}};
+                    result["extra_shape_complete"] = true;
+                    bool complete = true;
+                    for (const auto& source : result.at("sources")) complete = complete && source.value("complete", false);
+                    result["complete"] = complete;
+                    result["terminal_shape_bonus_source"] = {{"kind", "reference_model"},
+                        {"reference_id", reference.at("reference_id")}, {"dataset_id", reference.at("dataset_id")},
+                        {"logical_key", reference.at("logical_key")}, {"character_id", character_id}};
+                }
+            }
+        }
         result["context"] = context.load(std::memory_order_acquire);
         result["source_generation"] = binding_generation;
         result["notification_sequence"] = notifications.load(std::memory_order_acquire);
